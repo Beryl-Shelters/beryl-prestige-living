@@ -46,6 +46,7 @@ import { ResendAdminInvitationEmail, type AdminInvitationEmail } from "./admin/e
 import { SupabaseAdminIdentity, type AdminIdentity } from "./admin/identity.js";
 import { SupabaseAdminRepository, type AdminRepository } from "./admin/repository.js";
 import { adminRouter } from "./admin/routes.js";
+import { SupabaseAdminWorkflowRepository, type AdminWorkflowRepository } from "./admin/workflow-repository.js";
 import { createOpenApiDocument, swaggerAssets, swaggerPage } from "./api-docs.js";
 import { SupabaseAdminCustomersRepository, type AdminCustomersRepository } from "./admin/customers-repository.js";
 import { SupabaseAdminPropertiesRepository, type AdminPropertiesRepository } from "./admin/properties-repository.js";
@@ -64,6 +65,7 @@ export interface AppConfig {
   adminLeadsRepository?: AdminLeadsRepository;
   adminPurchasesRepository?: AdminPurchasesRepository;
   adminReferrersRepository?: AdminReferrersRepository;
+  adminWorkflowRepository?: AdminWorkflowRepository;
   adminIdentity?: AdminIdentity;
   adminEmail?: AdminInvitationEmail;
   gateway?: AuthGateway;
@@ -138,8 +140,9 @@ export function createApp(config: AppConfig): Express {
     app.use("/api/v1/dashboard/kyc",kycRouter(config.auth,gateway,config.kycRepository??new SupabaseKycRepository(config.auth),storage));
     const mandateEmail=config.mandateEmail??(config.admin?new ResendMandateEmail(config.admin,config.webAppUrl??config.auth.webOrigin):undefined);
     app.use("/api/v1/listings", listingsRouter(config.auth, gateway, listings, storage,mandateEmail));
-    app.use("/api/v1/messages", messagesRouter(config.auth,gateway,tickets,storage));
-    if(config.admin)app.use("/api/v1/admin",adminRouter(config.auth,config.admin,config.adminRepository??new SupabaseAdminRepository(config.auth),config.adminCustomersRepository??new SupabaseAdminCustomersRepository(config.auth),config.adminPropertiesRepository??new SupabaseAdminPropertiesRepository(config.auth),config.adminLeadsRepository??new SupabaseAdminLeadsRepository(config.auth),config.adminPurchasesRepository??new SupabaseAdminPurchasesRepository(config.auth),config.adminReferrersRepository??new SupabaseAdminReferrersRepository(config.auth),storage,config.adminIdentity??new SupabaseAdminIdentity(config.auth),config.adminEmail??new ResendAdminInvitationEmail(config.admin)));
+    const adminWorkflow=config.adminWorkflowRepository??new SupabaseAdminWorkflowRepository(config.auth);
+    app.use("/api/v1/messages", messagesRouter(config.auth,gateway,tickets,storage,adminWorkflow));
+    if(config.admin)app.use("/api/v1/admin",adminRouter(config.auth,config.admin,config.adminRepository??new SupabaseAdminRepository(config.auth),config.adminCustomersRepository??new SupabaseAdminCustomersRepository(config.auth),config.adminPropertiesRepository??new SupabaseAdminPropertiesRepository(config.auth),config.adminLeadsRepository??new SupabaseAdminLeadsRepository(config.auth),config.adminPurchasesRepository??new SupabaseAdminPurchasesRepository(config.auth),config.adminReferrersRepository??new SupabaseAdminReferrersRepository(config.auth),storage,config.adminIdentity??new SupabaseAdminIdentity(config.auth),config.adminEmail??new ResendAdminInvitationEmail(config.admin),adminWorkflow));
   } else app.use(["/api/v1/auth", "/api/v1/dashboard", "/api/v1/listings", "/api/v1/messages"], (_request, _response, next) => next(unavailable()));
   if(!config.auth||!config.admin)app.use("/api/v1/admin",(_request,_response,next)=>next(unavailable()));
   app.use(authErrorHandler);

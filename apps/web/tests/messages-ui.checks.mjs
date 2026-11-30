@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { runIfMain } from "./run-ui-suite.mjs";
 runIfMain(import.meta.url,"messages");
 
-export const messagesState={items:[]};
+export const messagesState={items:[],supportTyping:false};
 export function messagesRequestBody(request){
   if(!request.headers()["content-type"]?.startsWith("multipart/form-data"))return request.postDataJSON();
   const boundary=request.headers()["content-type"].split("boundary=")[1];assert(boundary);
@@ -30,6 +30,7 @@ export function messagesResponse(url,method,body) {
     const value=ticket(body.subject,body.message,String(messagesState.items.length+28));value.lastActivityAt=new Date().toISOString();if(body.attachment)value.messages[0].attachments=[{id:randomUUID(),...body.attachment}];messagesState.items.push(value);return value;
   }
   const value=messagesState.items.find(t=>t.id===id);assert(value,`Unknown mock ticket ${id}`);
+  if(parts[1]==="typing")return method==="GET"?{typing:messagesState.supportTyping,name:messagesState.supportTyping?"Amina Admin":null}:{typing:body.typing};
   if(parts[1]==="read") {
     assert.deepEqual(Object.keys(body),["throughMessageId"]);
     const index=value.messages.findIndex(m=>m.id===body.throughMessageId);assert(index>=0);
@@ -105,10 +106,16 @@ export async function checkMessages({page,origin,calls,failures,screenshot,passe
   await page.getByRole("button",{name:/^All/}).click();assert.equal(await page.locator(".ticket-row").count(),2);
   passed.push("Truthful All/Unread/Resolved filters, no Draft/Awaiting Reply, resolved timestamp/read-only state and new-ticket action");
   messagesState.items=messagesState.items.filter(item=>item.id!==resolved.id);
-  const support=message("<img src=x onerror=alert(1)>\n"+"longword".repeat(70),"SUPPORT");created.messages.push(support);created.lastActivityAt=support.createdAt;await open();await page.locator(".ticket-unread").waitFor();
+  const support=message("<img src=x onerror=alert(1)>\n"+"longword".repeat(70),"SUPPORT");support.adminName="Amina Admin";created.assignedAdminName="Amina Admin";created.messages.push(support);created.lastActivityAt=support.createdAt;await open();await page.locator(".ticket-unread").waitFor();
   const ackEndpoint=`${endpoint}/${created.id}/read`,ackPaused=pauseRequest(ackEndpoint);await selectFirst();await ackPaused;
   assert.equal(await page.locator(".message-bubble.support img, .message-bubble.support script").count(),0);
   assert.equal(await page.locator(".message-bubble.support p").innerText(),support.body);
+  await page.getByText("Handled by Amina Admin").waitFor();
+  assert.equal(await page.locator(".ticket-message-agent").first().innerText(),"Amina Admin");
+  messagesState.supportTyping=true;
+  await page.getByText("Amina Admin is typing…").waitFor();
+  messagesState.supportTyping=false;
+  await page.getByText("Amina Admin is typing…").waitFor({state:"detached"});
   const later=message("Arrived after opening","SUPPORT");created.messages.push(later);
   const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/messages/tickets"&&r.request().method()==="GET");resume();
   // Observe the read call's subsequent list fetch, then verify late reply unread.

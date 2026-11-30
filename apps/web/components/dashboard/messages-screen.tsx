@@ -29,6 +29,7 @@ export function MessagesScreen({initialTicket=null}:{initialTicket?:string|null}
   const [createError,setCreateError]=useState("");
   const [replyFile,setReplyFile]=useState<File|null>(null),[createFile,setCreateFile]=useState<File|null>(null);
   const [downloading,setDownloading]=useState<string|null>(null);
+  const [supportTyping,setSupportTyping]=useState<string|null>(null);
   const dialog=useRef<HTMLDialogElement>(null),end=useRef<HTMLDivElement>(null),modalTrigger=useRef<HTMLElement|null>(null);
   const writes=useRef(new Set<AbortController>()),busy=useRef(false);
   const createdSelection=useRef<string|null>(null);
@@ -41,6 +42,12 @@ export function MessagesScreen({initialTicket=null}:{initialTicket?:string|null}
   },[router]);
   useEffect(()=>{ const controllers=writes.current; return ()=>{for(const controller of controllers) controller.abort();}; },[]);
   useEffect(()=>{if(query.trim()===search) return; const timer=setTimeout(()=>setSearch(query.trim()),300); return ()=>clearTimeout(timer);},[query,search]);
+  useEffect(()=>{
+    const refresh=()=>{if(document.visibilityState==="visible"){setRevision(value=>value+1);if(selected)setDetailRevision(value=>value+1);}};
+    const timer=window.setInterval(refresh,2500);
+    document.addEventListener("visibilitychange",refresh);
+    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[selected]);
   useEffect(()=>{
     const controller=new AbortController();
     messagesRequest<{items:TicketSummary[]}>(`?${new URLSearchParams({q:search})}`,controller.signal)
@@ -69,13 +76,35 @@ export function MessagesScreen({initialTicket=null}:{initialTicket?:string|null}
   },[detail,selected,failure]);
   useEffect(()=>{end.current?.scrollIntoView({block:"nearest"});},[detail]);
   useEffect(()=>{
+    if(!selected||detail?.status!=="OPEN")return;
+    const refresh=()=>{
+      if(document.visibilityState!=="visible")return;
+      const controller=new AbortController();
+      void messagesRequest<{typing:boolean;name:string|null}>(`/${selected}/typing`,controller.signal)
+        .then(value=>setSupportTyping(value.typing?value.name??"Support team":null))
+        .catch(()=>setSupportTyping(null));
+    };
+    refresh();const timer=window.setInterval(refresh,1500);
+    return()=>window.clearInterval(timer);
+  },[selected,detail?.status]);
+  const hasReply=Boolean(reply.trim());
+  useEffect(()=>{
+    if(!selected||!hasReply||detail?.status!=="OPEN")return;
+    const pulse=()=>{
+      if(document.visibilityState!=="visible")return;
+      void messagesRequest(`/${selected}/typing`,new AbortController().signal,{typing:true}).catch(()=>{});
+    };
+    pulse();const timer=window.setInterval(pulse,3500);
+    return()=>{window.clearInterval(timer);void messagesRequest(`/${selected}/typing`,new AbortController().signal,{typing:false}).catch(()=>{});};
+  },[selected,hasReply,detail?.status]);
+  useEffect(()=>{
     if(!modal)return;
     const element=dialog.current,previous=document.body.style.overflow,trigger=modalTrigger.current;
     element?.showModal();element?.querySelector<HTMLInputElement>("#ticket-subject")?.focus();document.body.style.overflow="hidden";
     return ()=>{element?.close();document.body.style.overflow=previous;trigger?.focus();};
   },[modal]);
   function openModal(){modalTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setCreateError("");setCreateFile(null);setModal(true);}
-  function select(id:string|null) {setSelected(id);setDetail(null);setReply("");setReplyFile(null);setDetailState("loading");setDetailRevision(value=>value+1);}
+  function select(id:string|null) {setSelected(id);setDetail(null);setReply("");setReplyFile(null);setSupportTyping(null);setDetailState("loading");setDetailRevision(value=>value+1);}
   async function download(attachment:TicketAttachment){
     if(!selected||downloading)return;
     const controller=new AbortController();writes.current.add(controller);setDownloading(attachment.id);
@@ -132,8 +161,9 @@ export function MessagesScreen({initialTicket=null}:{initialTicket?:string|null}
       {!selected?<div className="conversation-empty"><span className="conversation-empty-icon"><DashboardIcon name="messages"/></span><h2>Select a Conversation</h2><p>Choose a ticket from the left to view messages or start a new one.</p></div>:<>
         <button className="tickets-back" disabled={pending} onClick={()=>select(null)}>← Back to tickets</button>
         {detailState==="loading"?<BrandLoader />:detailState==="error"?<div className="messages-retry"><p>Could not load this conversation.</p><button onClick={()=>{setDetailState("loading");setDetailRevision(v=>v+1);}}>Try again</button></div>:detail&&<>
-          <header className="conversation-header"><div><h2>Ticket #{detail.ticketNumber}</h2><p>{detail.subject}</p></div><div className="conversation-status"><span className={`ticket-status ${detail.status.toLowerCase()}`}>{detail.status==="RESOLVED"?"Resolved":"Open"}</span><small>Last activity {dateTime(detail.lastActivityAt)}</small></div></header>
-          <div className="conversation-history" role="log" aria-label="Message history"><p className="ticket-opened">Ticket opened {dateTime(detail.createdAt)}</p>{detail.messages.map(message=><article key={message.id} className={`message-bubble ${message.senderType.toLowerCase()}`} aria-label={`${message.senderType==="CUSTOMER"?"Customer":"Support"} message`}>{message.body&&<p>{message.body}</p>}{message.attachments?.map(attachment=><button key={attachment.id} type="button" className="message-download" disabled={!!downloading} onClick={()=>void download(attachment)} aria-label={`Download ${attachment.filename}`}><PaperclipIcon/><span>{attachment.filename}<small>{downloading===attachment.id?"Downloading…":`${(attachment.sizeBytes/1024).toFixed(1)} KB · Download`}</small></span></button>)}<div className="message-time"><time dateTime={message.createdAt} title={date(message.createdAt)}>{time(message.createdAt)}</time>{message.senderType==="CUSTOMER"&&<span aria-label="Sent">✓</span>}</div></article>)}<div ref={end}/></div>
+          <header className="conversation-header"><div><h2>Ticket #{detail.ticketNumber}</h2><p>{detail.subject}</p>{detail.assignedAdminName&&<small className="ticket-agent-name">Handled by {detail.assignedAdminName}</small>}</div><div className="conversation-status"><span className={`ticket-status ${detail.status.toLowerCase()}`}>{detail.status==="RESOLVED"?"Resolved":"Open"}</span><small>Last activity {dateTime(detail.lastActivityAt)}</small></div></header>
+          <div className="conversation-history" role="log" aria-label="Message history"><p className="ticket-opened">Ticket opened {dateTime(detail.createdAt)}</p>{detail.messages.map(message=><article key={message.id} className={`message-bubble ${message.senderType.toLowerCase()}`} aria-label={`${message.senderType==="CUSTOMER"?"Customer":"Support"} message`}>{message.senderType==="SUPPORT"&&message.adminName&&<strong className="ticket-message-agent">{message.adminName}</strong>}{message.body&&<p>{message.body}</p>}{message.attachments?.map(attachment=><button key={attachment.id} type="button" className="message-download" disabled={!!downloading} onClick={()=>void download(attachment)} aria-label={`Download ${attachment.filename}`}><PaperclipIcon/><span>{attachment.filename}<small>{downloading===attachment.id?"Downloading…":`${(attachment.sizeBytes/1024).toFixed(1)} KB · Download`}</small></span></button>)}<div className="message-time"><time dateTime={message.createdAt} title={date(message.createdAt)}>{time(message.createdAt)}</time>{message.senderType==="CUSTOMER"&&<span aria-label="Sent">✓</span>}</div></article>)}<div ref={end}/></div>
+          {supportTyping&&detail.status==="OPEN"&&<p className="ticket-typing-indicator" role="status">{supportTyping} is typing…</p>}
           {detail.status==="RESOLVED"?<div className="resolved-ticket" role="status"><strong>Ticket resolved on {dateTime(detail.resolvedAt!)}</strong><p>You can’t send or receive messages for this ticket anymore.</p><button type="button" onClick={openModal}>Create a new ticket instead</button></div>:<div className="reply-area">{replyFile&&<SelectedAttachment file={replyFile} disabled={pending} onRemove={()=>setReplyFile(null)}/>}<form className="reply-composer" onSubmit={event=>void send(event,false)} aria-busy={pending}><AttachmentPicker disabled={pending} onChange={setReplyFile} onError={message=>failure(new Error(message))}/><textarea name="message" aria-label="Reply" placeholder="Type a message" required={!replyFile} maxLength={3000} rows={1} value={reply} disabled={pending} onChange={event=>setReply(event.target.value)}/><button type="submit" aria-label="Send reply" disabled={pending||(!reply.trim()&&!replyFile)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 9-18 9 3-9-3-9Zm3 9h15" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg></button></form></div>}
         </>}
       </>}

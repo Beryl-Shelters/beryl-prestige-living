@@ -62,6 +62,8 @@ import { readPaymentReceipt } from "./referrers-uploads.js";
 import type { AdminRepository } from "./repository.js";
 import { AdminInvitationService } from "./service.js";
 import { AdminSessions } from "./sessions.js";
+import type { AdminWorkflowRepository } from "./workflow-repository.js";
+import { z } from "zod";
 
 const wrap =
   (handler: (request: Request, response: Response) => Promise<void>) =>
@@ -95,6 +97,7 @@ export function adminRouter(
   storage: MediaStorage,
   identity: AdminIdentity,
   email: AdminInvitationEmail,
+  workflow?: AdminWorkflowRepository,
 ) {
   const router = Router(),
     sessions = new AdminSessions(auth, repository, identity),
@@ -512,5 +515,81 @@ export function adminRouter(
         .json({ success: true, data: { invitation: result } });
     }),
   );
+  const ticketId=(request:Request)=>z.uuid().parse(request.params.ticketId);
+  router.get("/accounts",wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Admin directory is unavailable.");
+    const caller=await sessions.account(request);
+    response.json({success:true,data:await workflow.accounts(caller.userId)});
+  }));
+  router.post("/accounts/:adminId/access",limited(20),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Admin access controls are unavailable.");
+    const caller=await sessions.account(request);
+    if(caller.role!=="SUPER_ADMIN")throw new AuthError(403,"ADMIN_ACCESS_FORBIDDEN","Only a Super Admin may change admin access.");
+    const target=z.uuid().parse(request.params.adminId);
+    const {action}=z.object({action:z.enum(["SUSPEND","RESTORE","REMOVE"])}).strict().parse(request.body);
+    response.json({success:true,data:{admin:await workflow.access(caller.userId,target,action)}});
+  }));
+  router.get("/tickets",wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    const {offset}=z.object({offset:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(request.query);
+    response.json({success:true,data:await workflow.tickets(caller.userId,offset)});
+  }));
+  router.get("/tickets/:ticketId",wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    response.json({success:true,data:{ticket:await workflow.ticket(caller.userId,ticketId(request))}});
+  }));
+  router.post("/tickets/:ticketId/claim",limited(30),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    response.json({success:true,data:{ticket:await workflow.claim(caller.userId,ticketId(request))}});
+  }));
+  router.post("/tickets/:ticketId/assign",limited(30),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    const {adminId}=z.object({adminId:z.uuid()}).strict().parse(request.body);
+    response.json({success:true,data:{ticket:await workflow.assign(caller.userId,ticketId(request),adminId)}});
+  }));
+  router.post("/tickets/:ticketId/department",limited(30),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    const {department}=z.object({department:z.enum(["TECH","MANAGEMENT"])}).strict().parse(request.body);
+    response.json({success:true,data:{ticket:await workflow.routeDepartment(caller.userId,ticketId(request),department)}});
+  }));
+  router.post("/tickets/:ticketId/messages",limited(40),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    const {message}=z.object({message:z.string().trim().min(1).max(3000)}).strict().parse(request.body);
+    response.status(201).json({success:true,data:{ticket:await workflow.reply(caller.userId,ticketId(request),message)}});
+  }));
+  router.post("/tickets/:ticketId/resolve",limited(30),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    response.json({success:true,data:{ticket:await workflow.resolve(caller.userId,ticketId(request))}});
+  }));
+  router.get("/tickets/:ticketId/typing",wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    response.json({success:true,data:await workflow.typing(caller.userId,ticketId(request),"ADMIN")});
+  }));
+  router.post("/tickets/:ticketId/typing",limited(120),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    const {typing}=z.object({typing:z.boolean()}).strict().parse(request.body);
+    await workflow.setTyping(caller.userId,ticketId(request),"ADMIN",typing);
+    response.json({success:true,data:{typing}});
+  }));
+  router.get("/tickets/:ticketId/attachments/:attachmentId",wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Ticket inbox is unavailable.");
+    const caller=await sessions.account(request);
+    const asset=await workflow.attachment(caller.userId,ticketId(request),z.uuid().parse(request.params.attachmentId));
+    const bytes=await storage.download(asset);
+    const extension=asset.mime_type==="application/pdf"?"pdf":asset.mime_type==="image/png"?"png":asset.mime_type==="image/webp"?"webp":"jpg";
+    response.setHeader("Content-Type",asset.mime_type);
+    response.setHeader("Content-Disposition",`attachment; filename="attachment-${request.params.attachmentId}.${extension}"`);
+    response.setHeader("X-Content-Type-Options","nosniff");
+    response.send(Buffer.from(bytes));
+  }));
   return router;
 }

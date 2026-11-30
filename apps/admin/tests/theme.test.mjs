@@ -11,6 +11,11 @@ const read = (path) => readFileSync(join(root, path), "utf8");
 test("AdminThemeProvider handles system, light, dark and anti-flash script", () => {
   const provider = read("components/theme-provider.tsx");
   assert.match(provider, /STORAGE_KEY = "beryl_admin_theme"/);
+  assert.match(provider, /DEFAULT_THEME: ThemePreference = "light"/);
+  assert.match(provider, /if \(typeof window === "undefined"\) return DEFAULT_THEME/);
+  assert.match(provider, /return DEFAULT_THEME/);
+  assert.match(provider, /localStorage\.getItem\('\$\{STORAGE_KEY\}'\)\|\|'light'/);
+  assert.doesNotMatch(provider, /localStorage\.getItem\('\$\{STORAGE_KEY\}'\)\|\|'system'/);
   assert.match(provider, /useSyncExternalStore/);
   assert.match(provider, /document\.documentElement\.setAttribute\("data-theme", resolvedTheme\)/);
   assert.match(provider, /document\.documentElement\.style\.colorScheme = resolvedTheme/);
@@ -31,6 +36,13 @@ test("AdminAppShell embeds AdminThemeToggle in topbar", () => {
   const shell = read("components/admin-app-shell.tsx");
   assert.match(shell, /import { AdminThemeToggle } from "\.\/theme-toggle"/);
   assert.match(shell, /<AdminThemeToggle \/>/);
+});
+
+test("AdminAppShell waits for authentication without a visible loading screen", () => {
+  const shell = read("components/admin-app-shell.tsx");
+  assert.match(shell, /if \(!ready \|\| !admin\) return null;/);
+  assert.doesNotMatch(shell, /Loading Admin portal/);
+  assert.match(shell, /router\.replace\("\/login"\)/);
 });
 
 test("Admin Property Review Reject button hover defect is definitively resolved", () => {
@@ -62,5 +74,7 @@ test("Admin Dark mode styles satisfy Executive Update palette", () => {
   assert.match(adminApp, /\[data-theme="dark"\] \.admin-app-shell/);
   assert.match(adminApp, /\[data-theme="dark"\] \.admin-sidebar/);
   assert.match(adminApp, /\[data-theme="dark"\] \.admin-topbar/);
+  assert.match(adminApp, /\[data-theme="dark"\] \.admin-page-heading h1\s*\{\s*color: var\(--ink\)/);
+  assert.match(adminApp, /\[data-theme="dark"\] \.admin-page-heading p\s*\{\s*color: var\(--muted\)/);
   assert.match(adminApp, /\[data-theme="dark"\] \.customer-table-card/);
 });

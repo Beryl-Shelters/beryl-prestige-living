@@ -8,6 +8,7 @@ import "./admin-app.css";
 export const metadata: Metadata = {
   title: "Beryl Shelter Admin",
   description: "Beryl Shelter Admin Portal",
+  icons: { icon: "/brand/beryl-shelter-logo.png" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

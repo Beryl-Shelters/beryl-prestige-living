@@ -11,9 +11,10 @@ import type { TicketsRepository } from "./repository.js";
 import type { MediaStorage } from "../listings/media.js";
 import { TicketAttachmentsService } from "./service.js";
 import { readTicketUpload } from "./uploads.js";
+import type { AdminWorkflowRepository } from "../admin/workflow-repository.js";
 
 const wrap = (fn: (req:Request,res:Response)=>Promise<void>) => (req:Request,res:Response,next:NextFunction) => { void fn(req,res).catch(next); };
-export function messagesRouter(config:AuthConfig,gateway:AuthGateway,repository:TicketsRepository,storage:MediaStorage) {
+export function messagesRouter(config:AuthConfig,gateway:AuthGateway,repository:TicketsRepository,storage:MediaStorage,workflow?:AdminWorkflowRepository) {
   const router=Router(); const sessions=new AuthSessions(config,gateway);
   const attachments=new TicketAttachmentsService(repository,storage);
   router.use((req,res,next) => {
@@ -61,6 +62,18 @@ export function messagesRouter(config:AuthConfig,gateway:AuthGateway,repository:
   router.post("/tickets/:ticketId/read",wrap(async(req,res)=>{
     noQuery(req); const input=readInput.parse(req.body); await repository.acknowledge(owner(res),id(req),input.throughMessageId);
     res.json({success:true,data:{acknowledged:true}});
+  }));
+  router.get("/tickets/:ticketId/typing",wrap(async(req,res)=>{
+    noQuery(req);
+    if(!workflow)throw new AuthError(503,"MESSAGES_UNAVAILABLE","Typing status is unavailable.");
+    res.json({success:true,data:await workflow.typing(owner(res),id(req),"CUSTOMER")});
+  }));
+  router.post("/tickets/:ticketId/typing",wrap(async(req,res)=>{
+    noQuery(req);
+    if(!workflow)throw new AuthError(503,"MESSAGES_UNAVAILABLE","Typing status is unavailable.");
+    const {typing}=z.object({typing:z.boolean()}).strict().parse(req.body);
+    await workflow.setTyping(owner(res),id(req),"CUSTOMER",typing);
+    res.json({success:true,data:{typing}});
   }));
   router.get("/tickets/:ticketId/attachments/:attachmentId",wrap(async(req,res)=>{
     noQuery(req);z.object({}).strict().parse(req.body??{});

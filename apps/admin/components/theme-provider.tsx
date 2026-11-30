@@ -21,6 +21,7 @@ export interface ThemeContextValue {
 }
 
 const STORAGE_KEY = "beryl_admin_theme";
+const DEFAULT_THEME: ThemePreference = "light";
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function subscribeToMedia(callback: () => void) {
@@ -40,7 +41,7 @@ function getSystemServerSnapshot(): ResolvedTheme {
 }
 
 function getStoredTheme(): ThemePreference {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return DEFAULT_THEME;
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored === "light" || stored === "dark" || stored === "system") {
@@ -49,7 +50,7 @@ function getStoredTheme(): ThemePreference {
   } catch {
     // ignore
   }
-  return "system";
+  return DEFAULT_THEME;
 }
 
 export function AdminThemeProvider({ children }: { children: ReactNode }) {
@@ -92,4 +93,4 @@ export function useAdminTheme(): ThemeContextValue {
   return context;
 }
 
-export const adminThemeScript = `(function(){try{var t=localStorage.getItem('${STORAGE_KEY}')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){}})();`;
+export const adminThemeScript = `(function(){try{var t=localStorage.getItem('${STORAGE_KEY}')||'light';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){document.documentElement.setAttribute('data-theme','light');document.documentElement.style.colorScheme='light';}})();`;
