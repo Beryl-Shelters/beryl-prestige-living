@@ -78,6 +78,7 @@ try {
   const validationCalls = [];
   const acceptanceCalls = [];
   const requestedAdminPaths = [];
+  const listedInvitations = [];
   let failInvitation = false;
   let pauseInvitation = false;
   let releaseInvitation;
@@ -103,9 +104,19 @@ try {
         body: JSON.stringify({ success: true, data: { admin: {} } }),
       });
     }
+    if (path === "/accounts") {
+      return route.fulfill({ status: 200, headers: jsonHeaders, body: JSON.stringify({ success: true, data: { items: [] } }) });
+    }
+    if (path === "/tickets") {
+      return route.fulfill({ status: 200, headers: jsonHeaders, body: JSON.stringify({ success: true, data: { items: [], total: 0, open: 0, unassigned: 0, hasMore: false } }) });
+    }
+    if (path === "/invitations" && request.method() === "GET") {
+      return route.fulfill({ status: 200, headers: jsonHeaders, body: JSON.stringify({ success: true, data: { items: listedInvitations } }) });
+    }
     if (path === "/invitations") {
       invitationCalls.push(request.postDataJSON());
       if (pauseInvitation) await new Promise((resolvePause) => (releaseInvitation = resolvePause));
+      if (!failInvitation) listedInvitations.push({ id: crypto.randomUUID(), fullName: "Ada Okafor", email: "ada@example.test", department: "MANAGEMENT", role: "SUPER_ADMIN", invitedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 172800000).toISOString(), status: "PENDING" });
       return route.fulfill({
         status: failInvitation ? 503 : 201,
         headers: jsonHeaders,
@@ -182,6 +193,8 @@ try {
   assert.equal(invitationCalls[0].department, "MANAGEMENT");
   assert.equal(invitationCalls[0].role, "SUPER_ADMIN");
   await page.getByRole("button", { name: "Close invitation confirmation" }).click();
+  await page.getByText("ada@example.test", { exact: true }).first().waitFor();
+  await page.getByText("Pending", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Invite Admin" }).click();
   await page.getByLabel("Full Name").fill("Ada Okafor");

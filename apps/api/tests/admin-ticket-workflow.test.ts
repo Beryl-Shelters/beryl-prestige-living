@@ -14,6 +14,7 @@ test("admin ticket workflow preserves customer ownership and enforces access",as
     "202609270001_customer_ticket_lifecycle.sql",
     "202609270003_admin_invitations.sql",
     "20261129203317_admin_ticket_workflow.sql",
+    "202611300001_admin_invitation_status.sql",
   ])await db.exec(await readFile(new URL(`../supabase/migrations/${file}`,import.meta.url),"utf8"));
   const superId=randomUUID(),adminId=randomUUID(),customerId=randomUUID();
   await db.query("insert into auth.users(id,email,email_confirmed_at,raw_app_meta_data) values($1,'super@example.test',now(),$2),($3,'admin@example.test',now(),$2)",[superId,{account_domain:"ADMIN"},adminId]);
@@ -24,6 +25,33 @@ test("admin ticket workflow preserves customer ownership and enforces access",as
   const ticket=await rpc<{id:string}>("create_customer_ticket",[customerId,"Need help","Hello there"]);
   const team=await rpc<{items:{email:string|null}[]}>("list_admin_accounts",[adminId]);
   assert.equal(team.items.every(item=>item.email===null),true);
+  const inviteHash="a".repeat(64);
+  const pending=await rpc<{id:string}>("reserve_admin_invitation",[superId,"Pending Admin","pending@example.test","+2348033333333","TECH","ADMIN",inviteHash,172800]);
+  const listed=await rpc<{items:{id:string;email:string;status:string}[]}>("list_admin_invitations",[superId]);
+  assert.deepEqual(listed.items.map(item=>({id:item.id,email:item.email,status:item.status})),[{id:pending.id,email:"pending@example.test",status:"PENDING"}]);
+  assert.equal((await rpc<{items:unknown[]}>("list_admin_invitations",[adminId])).items.length,0);
+  await assert.rejects(rpc("revoke_admin_invitation",[adminId,pending.id]),/Pending invitation not found/);
+  await db.query("update admin_invitations set expires_at=now()-interval '1 second' where id=$1",[pending.id]);
+  assert.equal((await rpc<{items:{status:string}[]}>("list_admin_invitations",[superId])).items[0]?.status,"EXPIRED");
+  await rpc("revoke_admin_invitation",[superId,pending.id]);
+  assert.equal((await rpc<{items:{status:string}[]}>("list_admin_invitations",[superId])).items[0]?.status,"REVOKED");
+  await assert.rejects(rpc("preview_admin_invitation",[inviteHash]),/invalid or expired/);
+  await assert.rejects(rpc("revoke_admin_invitation",[superId,pending.id]),/already revoked/);
+  const inviteeId=randomUUID(),nextHash="b".repeat(64),claim=randomUUID();
+  await db.query("insert into auth.users(id,email,email_confirmed_at,raw_app_meta_data) values($1,'pending@example.test',now(),$2)",[inviteeId,{account_domain:"ADMIN_INVITED"}]);
+  await rpc("reserve_admin_invitation",[superId,"Pending Admin","pending@example.test","+2348033333333","TECH","ADMIN",nextHash,172800]);
+  await db.query("update admin_invitations set auth_user_id=$2 where id=$1",[pending.id,inviteeId]);
+  await rpc("claim_admin_invitation",[nextHash,claim]);
+  await assert.rejects(rpc("revoke_admin_invitation",[superId,pending.id]),/acceptance is in progress/);
+  await rpc("accept_admin_invitation",[nextHash,claim,inviteeId]);
+  assert.equal((await rpc<{items:unknown[]}>("list_admin_invitations",[superId])).items.length,0);
+  assert.equal((await rpc<{items:{email:string}[]}>("list_admin_accounts",[superId])).items.some(item=>item.email==="pending@example.test"),true);
+  await assert.rejects(rpc("revoke_admin_invitation",[superId,pending.id]),/Pending invitation not found/);
+  const senderInvite=randomUUID();
+  await db.query("insert into admin_invitations(id,email,full_name,phone_normalized,department,admin_role,token_hash,expires_at,invited_by) values($1,'sender@example.test','Sender Invite','+2348034444444','TECH','ADMIN',$2,now()+interval '2 days',$3)",[senderInvite,"c".repeat(64),adminId]);
+  assert.equal((await rpc<{items:{id:string}[]}>("list_admin_invitations",[adminId])).items[0]?.id,senderInvite);
+  await rpc("revoke_admin_invitation",[adminId,senderInvite]);
+  assert.equal((await rpc<{items:{status:string}[]}>("list_admin_invitations",[adminId])).items[0]?.status,"REVOKED");
   const inbox=await rpc<{items:unknown[];total:number;open:number;unassigned:number;hasMore:boolean}>("list_admin_tickets",[adminId]);
   assert.equal(inbox.items.length,1);
   assert.deepEqual([inbox.total,inbox.open,inbox.unassigned,inbox.hasMore],[1,1,1,false]);
@@ -52,5 +80,7 @@ test("admin ticket workflow preserves customer ownership and enforces access",as
   assert.equal((await rpc<{items:{removedAt:string|null}[]}>("list_admin_accounts",[superId])).items.filter(item=>item.removedAt).length,1);
   await db.exec("set role anon");
   await assert.rejects(rpc("list_admin_tickets",[superId]));
+  await assert.rejects(rpc("list_admin_invitations",[superId]));
+  await assert.rejects(rpc("revoke_admin_invitation",[superId,pending.id]));
   await db.exec("reset role");
 });

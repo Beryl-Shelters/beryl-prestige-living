@@ -18,12 +18,15 @@ const admins=[
 const ticket={id:"33333333-3333-4333-8333-333333333333",ticketNumber:"42",subject:"Viewing question",status:"OPEN",lastActivityAt:"2026-11-29T12:00:00Z",createdAt:"2026-11-29T11:00:00Z",resolvedAt:null,customerName:"Ada Okafor",customerEmail:"ada@example.test",assignedAdminId:null,assignedAdminName:null,assignedDepartment:null,pickedUpBy:null,latestMessagePreview:"Can I view tomorrow?",messages:[{id:"44444444-4444-4444-8444-444444444444",senderType:"CUSTOMER",body:"Can I view tomorrow?",createdAt:"2026-11-29T11:00:00Z",adminName:null,attachments:[]}]};
 function reply(data,status=200){return{status,contentType:"application/json",body:JSON.stringify(status<400?{success:true,data}:{success:false,error:data})};}
 async function setup(context,role){
+  const invitations=[{id:"55555555-5555-4555-8555-555555555555",fullName:"Invited Admin",email:"invited@example.test",department:"TECH",role:"ADMIN",invitedAt:"2026-11-29T12:00:00Z",expiresAt:"2026-12-01T12:00:00Z",status:"PENDING"}];
   await context.route("**/api/v1/admin/**",async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname.replace("/api/v1/admin","");
     const body=request.method()==="POST"?request.postDataJSON():{};
     const user=role==="SUPER_ADMIN"?admins[0]:admins[1];
     if(path==="/auth/me")return route.fulfill(reply({admin:{...user,phone:"+2348000000000"}}));
     if(path==="/accounts")return route.fulfill(reply({items:role==="SUPER_ADMIN"?admins:admins.filter(item=>item.active).map(item=>({...item,email:null}))}));
+    if(path==="/invitations")return route.fulfill(reply({items:role==="SUPER_ADMIN"?invitations:[]}));
+    if(path===`/invitations/${invitations[0].id}/revoke`){invitations[0].status="REVOKED";return route.fulfill(reply({invitation:{id:invitations[0].id,status:"REVOKED"}}));}
     const account=path.match(/^\/accounts\/([^/]+)\/access$/);
     if(account){if(role!=="SUPER_ADMIN")return route.fulfill(reply({code:"ADMIN_ACCESS_FORBIDDEN",message:"Forbidden"},403));const target=admins.find(item=>item.userId===account[1]);if(!target)return route.fulfill(reply({code:"NOT_FOUND",message:"Missing"},404));target.active=body.action==="RESTORE";target.removedAt=body.action==="REMOVE"?new Date().toISOString():null;return route.fulfill(reply({admin:target}));}
     if(path==="/tickets")return route.fulfill(reply({items:[ticket],total:1,open:ticket.status==="OPEN"?1:0,unassigned:ticket.status==="OPEN"&&!ticket.assignedAdminId?1:0,hasMore:false}));
@@ -45,6 +48,10 @@ try{
   const page=await context.newPage();page.on("dialog",dialog=>void dialog.accept());
   await page.goto(origin);await page.getByRole("heading",{name:"Admin team"}).waitFor();
   await page.getByText("tech@example.test").waitFor();
+  await page.getByText("invited@example.test").waitFor();
+  await page.getByText("Pending",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Revoke invite"}).click();
+  await page.getByText("Revoked",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Suspend"}).click();await page.getByText("Suspended",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Restore"}).click();await page.getByText("Active",{exact:true}).first().waitFor();
   await page.getByRole("link",{name:"Customer Tickets"}).click();

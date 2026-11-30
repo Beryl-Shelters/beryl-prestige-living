@@ -515,6 +515,17 @@ export function adminRouter(
         .json({ success: true, data: { invitation: result } });
     }),
   );
+  router.get("/invitations",wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Admin invitations are unavailable.");
+    const caller=await sessions.account(request);
+    response.json({success:true,data:await workflow.invitations(caller.userId)});
+  }));
+  router.post("/invitations/:invitationId/revoke",limited(20),wrap(async(request,response)=>{
+    if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Admin invitations are unavailable.");
+    const caller=await sessions.account(request);
+    const id=z.uuid().parse(request.params.invitationId);
+    response.json({success:true,data:{invitation:await workflow.revokeInvitation(caller.userId,id)}});
+  }));
   const ticketId=(request:Request)=>z.uuid().parse(request.params.ticketId);
   router.get("/accounts",wrap(async(request,response)=>{
     if(!workflow)throw new AuthError(503,"ADMIN_WORKFLOW_UNAVAILABLE","Admin directory is unavailable.");

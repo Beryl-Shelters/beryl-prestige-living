@@ -12,7 +12,7 @@ import type { AdminWorkflowRepository, AdminTicketDetail } from "../src/admin/wo
 test("admin workflow routes authenticate, authorize and derive the actor from the session",async t=>{
   const auth=authConfigSchema.parse({webOrigin:"http://localhost:3000",apiOrigin:"http://localhost:4000",supabaseUrl:"https://example.supabase.co",anonKey:"anon",serviceKey:"service",encryptionKey:randomBytes(32).toString("base64"),cookieSecure:false,production:false});
   const admin=adminConfigSchema.parse({appOrigin:"http://localhost:3001",resendApiKey:"test",inviteFrom:"Beryl <admin@example.test>",production:false});
-  const superId=randomUUID(),regularId=randomUUID(),ticketId=randomUUID(),token="workflow-test-token";
+  const superId=randomUUID(),regularId=randomUUID(),ticketId=randomUUID(),invitationId=randomUUID(),token="workflow-test-token";
   const profiles=new Map<string,AdminProfile>([
     [superId,{userId:superId,fullName:"Super Admin",email:"super@example.test",phone:"+2348031111111",department:"MANAGEMENT",role:"SUPER_ADMIN",active:true}],
     [regularId,{userId:regularId,fullName:"Tech Admin",email:"tech@example.test",phone:"+2348032222222",department:"TECH",role:"ADMIN",active:true}],
@@ -25,6 +25,8 @@ test("admin workflow routes authenticate, authorize and derive the actor from th
   const calls:{action:string;actor:string;value?:string}[]=[];
   const workflow={
     accounts:async(actor:string)=>{calls.push({action:"accounts",actor});return{items:[]};},
+    invitations:async(actor:string)=>{calls.push({action:"invitations",actor});return{items:[]};},
+    revokeInvitation:async(actor:string,id:string)=>{calls.push({action:"revokeInvitation",actor,value:id});return{id,status:"REVOKED"};},
     access:async(actor:string,target:string,action:string)=>{calls.push({action,actor,value:target});return{userId:target};},
     tickets:async(actor:string,offset:number)=>{calls.push({action:"tickets",actor,value:String(offset)});return{items:[],total:0,open:0,unassigned:0,hasMore:false};},
     ticket:async(actor:string,id:string)=>{calls.push({action:"ticket",actor,value:id});return detail;},
@@ -42,6 +44,13 @@ test("admin workflow routes authenticate, authorize and derive the actor from th
   const address=server.address();assert(address&&typeof address!=="string");
   async function request(path:string,body?:object,cookie=true,origin=admin.appOrigin){const response=await fetch(`http://127.0.0.1:${address.port}/api/v1/admin${path}`,{method:body?"POST":"GET",headers:{Origin:origin,"Content-Type":"application/json",...(cookie?{Cookie:`beryl_admin=${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})});return{status:response.status,payload:await response.json()};}
   assert.equal((await request("/tickets",undefined,false)).status,401);
+  assert.equal((await request("/invitations",undefined,false)).status,401);
+  assert.equal((await request("/invitations")).status,200);
+  assert.equal(calls.at(-1)?.actor,regularId);
+  assert.equal((await request(`/invitations/${invitationId}/revoke`,{},false)).status,401);
+  assert.equal((await request("/invitations/not-a-uuid/revoke",{})).status,400);
+  assert.equal((await request(`/invitations/${invitationId}/revoke`,{})).status,200);
+  assert.deepEqual(calls.at(-1),{action:"revokeInvitation",actor:regularId,value:invitationId});
   assert.equal((await request("/tickets")).status,200);
   assert.equal(calls.at(-1)?.actor,regularId);
   assert.equal(calls.at(-1)?.value,"0");
