@@ -72,5 +72,37 @@ try{
   assert.equal(await adminPage.getByRole("button",{name:"Suspend"}).count(),0);
   assert.equal(await adminPage.getByRole("link",{name:"Customer Tickets"}).count(),1);
   await regular.close();
+  const manyTickets=Array.from({length:197},(_,index)=>({
+    ...ticket,id:`${String(index+1).padStart(8,"0")}-3333-4333-8333-333333333333`,
+    ticketNumber:String(197-index),subject:`Ticket ${197-index}`,status:"OPEN",
+    latestMessagePreview:`Message ${197-index}`,
+  }));
+  const crowded=await browser.newContext({serviceWorkers:"block",viewport:{width:1365,height:520}});
+  await setup(crowded,"SUPER_ADMIN");
+  await crowded.route("**/api/v1/admin/tickets*",route=>{
+    const offset=Number(new URL(route.request().url()).searchParams.get("offset")??0);
+    return route.fulfill(reply({items:manyTickets.slice(offset,offset+100),total:197,open:197,unassigned:197,hasMore:offset+100<197}));
+  });
+  const crowdedPage=await crowded.newPage();
+  await crowdedPage.goto(`${origin}/dashboard/tickets`);
+  await crowdedPage.getByText("197 open").waitFor();
+  const ticketRows=crowdedPage.locator(".admin-ticket-rows");
+  assert.equal(await ticketRows.locator(":scope > button:not(.admin-ticket-more)").count(),100);
+  const dimensions=await ticketRows.evaluate(element=>({viewport:element.clientHeight,content:element.scrollHeight}));
+  assert(dimensions.viewport>0&&dimensions.viewport<dimensions.content,"Ticket list must have a bounded scroll area");
+  await ticketRows.evaluate(element=>{element.scrollTop=element.scrollHeight;});
+  assert((await ticketRows.evaluate(element=>element.scrollTop))>0,"Ticket list should scroll to later tickets");
+  await crowdedPage.getByRole("button",{name:"Load more tickets"}).click();
+  await crowdedPage.getByRole("button",{name:/#1 · Ticket 1/}).waitFor();
+  assert.equal(await ticketRows.locator(":scope > button:not(.admin-ticket-more)").count(),197);
+  assert.equal(await crowdedPage.getByRole("button",{name:"Load more tickets"}).count(),0);
+  await crowdedPage.getByRole("button",{name:/#1 · Ticket 1/}).scrollIntoViewIfNeeded();
+  assert((await ticketRows.evaluate(element=>element.scrollTop))>0,"Final ticket should be reachable by scrolling");
+  await crowdedPage.setViewportSize({width:390,height:700});
+  assert.equal(await crowdedPage.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,"Mobile inbox should not overflow horizontally");
+  await ticketRows.evaluate(element=>{element.scrollTop=0;});
+  await crowdedPage.getByRole("button",{name:/#1 · Ticket 1/}).scrollIntoViewIfNeeded();
+  assert((await ticketRows.evaluate(element=>element.scrollTop))>0,"Final ticket should also be reachable on mobile");
+  await crowded.close();
   console.log("Admin team permissions and shared ticket inbox passed in browser");
 }finally{await browser?.close();server.kill();}
